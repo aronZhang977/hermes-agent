@@ -457,6 +457,9 @@ def _resolve_named_custom_runtime(
         model_name = custom_provider.get("model")
         if model_name:
             pool_result["model"] = model_name
+        default_headers = custom_provider.get("default_headers")
+        if isinstance(default_headers, dict) and default_headers:
+            pool_result["default_headers"] = dict(default_headers)
         return pool_result
 
     api_key_candidates = [
@@ -477,6 +480,9 @@ def _resolve_named_custom_runtime(
         "api_key": api_key or "no-key-required",
         "source": f"custom_provider:{custom_provider.get('name', requested_provider)}",
     }
+    default_headers = custom_provider.get("default_headers")
+    if isinstance(default_headers, dict) and default_headers:
+        result["default_headers"] = dict(default_headers)
     # Propagate the model name so callers can override self.model when the
     # provider name differs from the actual model string the API expects.
     if custom_provider.get("model"):

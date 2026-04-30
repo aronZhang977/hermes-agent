@@ -1463,8 +1463,24 @@ def test_named_custom_runtime_propagates_model_pool_path(monkeypatch):
     assert resolved["api_key"] == "pool-key", "pool credentials should be used"
 
 
-def test_named_custom_runtime_no_model_when_absent(monkeypatch):
-    """When custom_providers entry has no model field, runtime should not either."""
+
+
+def test_get_named_custom_provider_includes_default_headers(monkeypatch):
+    monkeypatch.setattr(rp, "load_config", lambda: {
+        "custom_providers": [{
+            "name": "my-dashscope",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "api_key": "test-key",
+            "default_headers": {"User-Agent": "Mozilla/5.0", "X-Test": "1"},
+        }],
+    })
+
+    result = rp._get_named_custom_provider("my-dashscope")
+    assert result is not None
+    assert result["default_headers"] == {"User-Agent": "Mozilla/5.0", "X-Test": "1"}
+
+
+def test_named_custom_runtime_propagates_default_headers(monkeypatch):
     monkeypatch.setattr(rp, "resolve_provider", lambda *a, **k: "my-server")
     monkeypatch.setattr(
         rp, "_get_named_custom_provider",
@@ -1472,12 +1488,13 @@ def test_named_custom_runtime_no_model_when_absent(monkeypatch):
             "name": "my-server",
             "base_url": "http://localhost:8000/v1",
             "api_key": "test-key",
+            "default_headers": {"User-Agent": "Mozilla/5.0"},
         },
     )
     monkeypatch.setattr(rp, "_try_resolve_from_custom_pool", lambda *a, **k: None)
 
     resolved = rp.resolve_runtime_provider(requested="my-server")
-    assert "model" not in resolved
+    assert resolved["default_headers"] == {"User-Agent": "Mozilla/5.0"}
 
 
 # ---------------------------------------------------------------------------

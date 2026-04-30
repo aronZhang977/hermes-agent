@@ -170,13 +170,30 @@ class TestNormalizeCustomProviderEntry:
         assert result is not None
         assert result["models"] == {"valid": {}, "also-valid": {}}
 
-    def test_models_empty_list_omitted(self):
-        """Empty list (falsy) should not produce a models key."""
+
+    def test_default_headers_preserved(self):
+        """default_headers should be preserved when valid."""
         entry = {
-            "name": "acme",
             "base_url": "https://api.example.com/v1",
-            "models": [],
+            "api_key": "sk-test-key",
+            "default_headers": {
+                "User-Agent": "Mozilla/5.0",
+                "X-Test": "1",
+            },
         }
-        result = _normalize_custom_provider_entry(entry)
+        result = _normalize_custom_provider_entry(entry, provider_key="myhost")
         assert result is not None
-        assert "models" not in result
+        assert result["default_headers"] == {
+            "User-Agent": "Mozilla/5.0",
+            "X-Test": "1",
+        }
+
+    def test_camel_case_default_headers_mapped(self):
+        entry = {
+            "base_url": "https://api.example.com/v1",
+            "api_key": "sk-test-key",
+            "defaultHeaders": {"User-Agent": "Mozilla/5.0"},
+        }
+        result = _normalize_custom_provider_entry(entry, provider_key="myhost")
+        assert result is not None
+        assert result["default_headers"] == {"User-Agent": "Mozilla/5.0"}

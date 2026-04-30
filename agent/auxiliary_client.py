@@ -44,6 +44,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from openai import OpenAI
+from agent.client_headers import get_model_custom_headers, merge_default_headers
 
 from agent.credential_pool import load_pool
 from hermes_cli.config import get_hermes_home
@@ -1560,6 +1561,55 @@ def _resolve_auto(main_runtime: Optional[Dict[str, Any]] = None) -> Tuple[Option
 # below — never look up auth env vars ad-hoc.
 
 
+
+def _special_default_headers_for_base_url(base_url: str, api_key: str = "") -> Dict[str, str]:
+    headers: Dict[str, str] = {}
+    if base_url_host_matches(base_url, "openrouter.ai"):
+        headers.update(_OR_HEADERS)
+    elif base_url_host_matches(base_url, "ai-gateway.vercel.sh"):
+        headers.update(_AI_GATEWAY_HEADERS)
+    elif base_url_host_matches(base_url, "api.routermint.com"):
+        from run_agent import _routermint_headers
+
+        headers.update(_routermint_headers())
+    elif base_url_host_matches(base_url, "api.githubcopilot.com"):
+        from hermes_cli.models import copilot_default_headers
+
+        headers.update(copilot_default_headers())
+    elif base_url_host_matches(base_url, "api.kimi.com"):
+        headers["User-Agent"] = "claude-code/0.1.0"
+    elif base_url_host_matches(base_url, "portal.qwen.ai"):
+        from run_agent import _qwen_portal_headers
+
+        headers.update(_qwen_portal_headers())
+    elif base_url_host_matches(base_url, "chatgpt.com"):
+        headers.update(_codex_cloudflare_headers(api_key))
+    return headers
+
+
+
+def merge_default_headers(
+    base_url: str,
+    api_key: str = "",
+    user_headers: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    configured_headers = get_model_custom_headers()
+    merged: Dict[str, str] = {}
+    if configured_headers:
+        merged.update(configured_headers)
+    if isinstance(user_headers, dict):
+        merged.update({
+            str(k): str(v)
+            for k, v in user_headers.items()
+            if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+        })
+    special = _special_default_headers_for_base_url(base_url, api_key)
+    if special:
+        merged.update(special)
+    return merged
+
+
+
 def _to_async_client(sync_client, model: str):
     """Convert a sync client to its async counterpart, preserving Codex routing."""
     from openai import AsyncOpenAI
@@ -1586,16 +1636,16 @@ def _to_async_client(sync_client, model: str):
         "api_key": sync_client.api_key,
         "base_url": str(sync_client.base_url),
     }
-    sync_base_url = str(sync_client.base_url)
-    if base_url_host_matches(sync_base_url, "openrouter.ai"):
-        async_kwargs["default_headers"] = dict(_OR_HEADERS)
-    elif base_url_host_matches(sync_base_url, "api.githubcopilot.com"):
-        from hermes_cli.models import copilot_default_headers
-
-        async_kwargs["default_headers"] = copilot_default_headers()
-    elif base_url_host_matches(sync_base_url, "api.kimi.com"):
-        async_kwargs["default_headers"] = {"User-Agent": "claude-code/0.1.0"}
+    existing_headers = getattr(sync_client, "default_headers", None) or getattr(sync_client, "_default_headers", None)
+    merged_headers = merge_default_headers(
+        str(sync_client.base_url),
+        str(getattr(sync_client, "api_key", "") or ""),
+        existing_headers if isinstance(existing_headers, dict) else None,
+    )
+    if merged_headers:
+        async_kwargs["default_headers"] = merged_headers
     return AsyncOpenAI(**async_kwargs), model
+
 
 
 def _normalize_resolved_model(model_name: Optional[str], provider: str) -> Optional[str]:
@@ -1827,6 +1877,8 @@ def resolve_provider_client(
                 logger.debug(
                     "resolve_provider_client: named custom provider %r (%s, api_mode=%s)",
                     provider, final_model, entry_api_mode or "chat_completions")
+                user_headers = custom_entry.get("default_headers")
+                merged_headers = merge_default_headers(custom_base, custom_key, user_headers)
                 # anthropic_messages: route through the Anthropic Messages API
                 # via AnthropicAuxiliaryClient. Mirrors the anonymous-custom
                 # branch in _try_custom_endpoint(). See #15033.
@@ -1841,7 +1893,11 @@ def resolve_provider_client(
                             "installed — falling back to OpenAI-wire.",
                             provider,
                         )
-                        client = OpenAI(api_key=custom_key, base_url=custom_base)
+                        client = OpenAI(
+                            api_key=custom_key,
+                            base_url=custom_base,
+                            **({"default_headers": merged_headers} if merged_headers else {}),
+                        )
                         return (_to_async_client(client, final_model) if async_mode
                                 else (client, final_model))
                     sync_anthropic = AnthropicAuxiliaryClient(
@@ -1850,7 +1906,11 @@ def resolve_provider_client(
                     if async_mode:
                         return AsyncAnthropicAuxiliaryClient(sync_anthropic), final_model
                     return sync_anthropic, final_model
-                client = OpenAI(api_key=custom_key, base_url=custom_base)
+                client = OpenAI(
+                    api_key=custom_key,
+                    base_url=custom_base,
+                    **({"default_headers": merged_headers} if merged_headers else {}),
+                )
                 # codex_responses or inherited auto-detect (via _wrap_if_needed).
                 # _wrap_if_needed reads the closed-over `api_mode` (the task-level
                 # override). Named-provider entry api_mode=codex_responses also
@@ -1930,6 +1990,7 @@ def resolve_provider_client(
             from hermes_cli.models import copilot_default_headers
 
             headers.update(copilot_default_headers())
+        headers = merge_default_headers(base_url, api_key, headers)
         client = OpenAI(api_key=api_key, base_url=base_url,
                         **({"default_headers": headers} if headers else {}))
 

@@ -65,19 +65,31 @@ def test_routermint_base_url_applies_user_agent_header(mock_openai):
     assert headers["User-Agent"].startswith("HermesAgent/")
 
 
+
+
 @patch("run_agent.OpenAI")
-def test_unknown_base_url_clears_default_headers(mock_openai):
+def test_custom_runtime_headers_are_applied_for_named_custom_provider(mock_openai):
     mock_openai.return_value = MagicMock()
-    agent = AIAgent(
-        api_key="test-key",
-        base_url="https://openrouter.ai/api/v1",
-        model="test/model",
-        quiet_mode=True,
-        skip_context_files=True,
-        skip_memory=True,
-    )
-    agent._client_kwargs["default_headers"] = {"X-Stale": "yes"}
+    with patch("hermes_cli.runtime_provider._resolve_named_custom_runtime") as mock_runtime:
+        mock_runtime.return_value = {
+            "provider": "custom",
+            "api_mode": "chat_completions",
+            "base_url": "https://api.example.com/v1",
+            "api_key": "test-key",
+            "default_headers": {"User-Agent": "Mozilla/5.0", "X-Test": "1"},
+            "source": "custom_provider:myrelay",
+        }
+        from run_agent import AIAgent
+        AIAgent(
+            api_key="test-key",
+            base_url="https://api.example.com/v1",
+            provider="myrelay",
+            model="test/model",
+            quiet_mode=True,
+            skip_context_files=True,
+            skip_memory=True,
+        )
 
-    agent._apply_client_headers_for_base_url("https://api.example.com/v1")
-
-    assert "default_headers" not in agent._client_kwargs
+    headers = mock_openai.call_args.kwargs.get("default_headers") or {}
+    assert headers["User-Agent"] == "Mozilla/5.0"
+    assert headers["X-Test"] == "1"

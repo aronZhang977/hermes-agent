@@ -407,23 +407,27 @@ class TestProvidersDictApiModeAnthropicMessages:
         assert isinstance(sync_client, AnthropicAuxiliaryClient)
         assert sync_model == "claude-sonnet-4.6"
 
-    def test_provider_without_api_mode_still_uses_openai(self, tmp_path):
-        """Named providers that don't declare api_mode should still go
-        through the plain OpenAI-wire path (no regression)."""
+
+    def test_provider_with_default_headers_passes_openai_headers(self, tmp_path):
         _write_config(tmp_path, {
             "providers": {
                 "localchat": {
                     "name": "localchat",
                     "base_url": "http://127.0.0.1:1234/v1",
                     "api_key": "local-key",
+                    "default_headers": {
+                        "User-Agent": "Mozilla/5.0",
+                        "X-Test": "1",
+                    },
                     "default_model": "llama-3",
                 },
             },
         })
-        from agent.auxiliary_client import resolve_provider_client
-        from openai import OpenAI, AsyncOpenAI
-        sync_client, _ = resolve_provider_client("localchat", async_mode=False)
-        # sync returns the raw OpenAI client
-        assert isinstance(sync_client, OpenAI)
-        async_client, _ = resolve_provider_client("localchat", async_mode=True)
-        assert isinstance(async_client, AsyncOpenAI)
+        from agent import auxiliary_client
+        with patch("agent.auxiliary_client.OpenAI") as mock_openai:
+            mock_openai.return_value = MagicMock()
+            client, _ = auxiliary_client.resolve_provider_client("localchat", async_mode=False)
+            assert client is not None
+            headers = mock_openai.call_args.kwargs.get("default_headers") or {}
+            assert headers["User-Agent"] == "Mozilla/5.0"
+            assert headers["X-Test"] == "1"

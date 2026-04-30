@@ -18,6 +18,7 @@ import platform
 import subprocess
 from pathlib import Path
 
+from agent.client_headers import get_model_custom_headers, merge_default_headers as merge_config_headers
 from hermes_constants import get_hermes_home
 from typing import Any, Dict, List, Optional, Tuple
 from utils import normalize_proxy_env_vars
